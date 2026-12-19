@@ -6,7 +6,7 @@ const httpErr = (status, msg) => Object.assign(new Error(msg), { status });
 const wrap = fn => (req, res) => Promise.resolve(fn(req, res)).catch(e => {
   if (e.statusCode === 304) return res.json({ ok: true });
   const code = e.status || (e.statusCode >= 400 && e.statusCode < 600 ? e.statusCode : 500);
-  res.status(code).json({ error: (e.json && e.json.message) || e.reason || e.message });
+  res.status(code).json({ error: (e.json && (e.json.message || e.json.error)) || (/docker_missing/.test(e.message) ? 'docker_missing' : '') || e.reason || e.message });
 });
 
 function parseCookies(header = '') {
@@ -26,9 +26,13 @@ async function readJson(file, fallback) {
   try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return fallback; }
 }
 
+let seq = 0;
 async function writeJson(file, data, mode) {
-  await fsp.writeFile(file + '.tmp', JSON.stringify(data, null, 2), mode ? { mode } : undefined);
-  await fsp.rename(file + '.tmp', file);
+  const tmp = `${file}.${process.pid}.${++seq}.tmp`;
+  try {
+    await fsp.writeFile(tmp, JSON.stringify(data, null, 2), mode ? { mode } : undefined);
+    await fsp.rename(tmp, file);
+  } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
 }
 
 module.exports = { httpErr, wrap, parseCookies, exists, uploadName, readJson, writeJson };

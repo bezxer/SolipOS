@@ -5,6 +5,15 @@ const express = require('express');
 const { DATA_DIR, ENV_USER, ENV_PASS, COOKIE } = require('./config');
 const { httpErr, wrap, parseCookies, readJson, writeJson } = require('./util');
 const { readSettings, sendAsset } = require('./settings');
+const totp = require('./totp');
+const QR = require('qrcode');
+
+const TFA_FILE = path.join(DATA_DIR, 'twofa.json');
+const readTfa = async () => readJson(TFA_FILE, {});
+const writeTfa = d => writeJson(TFA_FILE, d, 0o600);
+const tickets = new Map();
+const pending = new Map();
+const hashCode = c => crypto.createHash('sha256').update(String(c).replace(/[^a-z0-9]/gi, '').toLowerCase()).digest('hex');
 
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const USER_RE = /^[A-Za-z0-9._-]{2,32}$/;
@@ -14,6 +23,7 @@ const MAX_FAILS = 5;
 
 const sessions = new Map();
 const fails = new Map();
+setInterval(() => { const now = Date.now(); for (const [k, v] of tickets) if (v.exp < now) tickets.delete(k); }, 60e3).unref();
 
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const scrypt = (pw, salt) => new Promise((res, rej) => crypto.scrypt(String(pw), salt, 64, { N: 16384, r: 8, p: 1 }, (e, k) => (e ? rej(e) : res(k))));
@@ -95,9 +105,41 @@ open.post('/login', wrap(async (req, res) => {
     fails.set(ip, f);
     return res.status(401).json({ error: 'wrong_login', left: Math.max(0, MAX_FAILS - f.n) });
   }
+  const tfa = (await readTfa())[user.toLowerCase()];
+  if (tfa && tfa.enabled) {
+    const ticket = crypto.randomBytes(24).toString('hex');
+    tickets.set(ticket, { user, remember: !!remember, exp: Date.now() + 5 * 60e3, tries: 0, ip });
+    return res.json({ need2fa: true, ticket });
+  }
   fails.delete(ip);
   startSession(res, user, !!remember);
   res.json({ ok: true, user });
+}));
+
+open.post('/login/2fa', wrap(async (req, res) => {
+  const { ticket = '', code = '' } = req.body || {};
+  const tk = tickets.get(ticket);
+  await new Promise(r => setTimeout(r, 300));
+  if (!tk || tk.exp < Date.now()) { tickets.delete(ticket); return res.status(401).json({ error: 'tfa_expired' }); }
+  const all = await readTfa(), key = tk.user.toLowerCase(), tfa = all[key];
+  if (!tfa || !tfa.enabled) { tickets.delete(ticket); return res.status(401).json({ error: 'tfa_expired' }); }
+  const raw = String(code).trim();
+  let ok = false;
+  const step = totp.check(tfa.secret, raw, tfa.last || 0);
+  if (step) { ok = true; tfa.last = step; }
+  else if (raw.replace(/[^a-z0-9]/gi, '').length >= 8) {
+    const h = hashCode(raw), i = (tfa.recovery || []).indexOf(h);
+    if (i >= 0) { ok = true; tfa.recovery.splice(i, 1); }
+  }
+  if (!ok) {
+    if (++tk.tries >= 5) { tickets.delete(ticket); return res.status(401).json({ error: 'tfa_expired' }); }
+    return res.status(401).json({ error: 'tfa_wrong', left: 5 - tk.tries });
+  }
+  tickets.delete(ticket);
+  await writeTfa(all);
+  fails.delete(tk.ip);
+  startSession(res, tk.user, tk.remember);
+  res.json({ ok: true, user: tk.user, recoveryLeft: (tfa.recovery || []).length });
 }));
 
 open.post('/logout', (req, res) => {
@@ -133,7 +175,55 @@ account.put('/account', wrap(async (req, res) => {
   await writeUsers([await makeUser(name, pass)]);
   const keep = tokenOf(req);
   for (const [t, s] of sessions) if (t !== keep) sessions.delete(t); else s.user = name;
+  if (name.toLowerCase() !== me.toLowerCase()) {
+    const all = await readTfa();
+    if (all[me.toLowerCase()]) { all[name.toLowerCase()] = all[me.toLowerCase()]; delete all[me.toLowerCase()]; await writeTfa(all); }
+  }
   res.json({ ok: true, user: name });
+}));
+
+account.get('/account/2fa', wrap(async (req, res) => {
+  const t = (await readTfa())[authed(req).user.toLowerCase()];
+  res.json({ enabled: !!(t && t.enabled), recoveryLeft: t && t.enabled ? (t.recovery || []).length : 0 });
+}));
+
+account.post('/account/2fa/setup', wrap(async (req, res) => {
+  const me = authed(req).user;
+  const secret = totp.newSecret();
+  pending.set(me.toLowerCase(), { secret, exp: Date.now() + 15 * 60e3 });
+  const url = totp.uri(secret, me, 'SolipOS');
+  const svg = await QR.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+  res.json({ secret: secret.replace(/(.{4})/g, '$1 ').trim(), url, svg });
+}));
+
+account.post('/account/2fa/enable', wrap(async (req, res) => {
+  const me = authed(req).user, key = me.toLowerCase();
+  const p = pending.get(key);
+  if (!p || p.exp < Date.now()) throw httpErr(400, 'tfa_expired');
+  const step = totp.check(p.secret, (req.body || {}).code);
+  if (!step) throw httpErr(400, 'tfa_wrong');
+  const codes = Array.from({ length: 10 }, () => crypto.randomBytes(5).toString('hex').replace(/(.{5})/, '$1-'));
+  const all = await readTfa();
+  all[key] = { enabled: true, secret: p.secret, last: step, recovery: codes.map(hashCode), since: Date.now() };
+  await writeTfa(all);
+  pending.delete(key);
+  const keep = tokenOf(req);
+  for (const [t, s] of sessions) if (t !== keep && s.user === me) sessions.delete(t);
+  res.json({ ok: true, recovery: codes });
+}));
+
+account.post('/account/2fa/disable', wrap(async (req, res) => {
+  const me = authed(req).user;
+  const { password = '', code = '' } = req.body || {};
+  if (!(await verify(me, password))) throw httpErr(403, 'wrong_current');
+  const all = await readTfa(), t = all[me.toLowerCase()];
+  if (t && t.enabled) {
+    const ok = totp.check(t.secret, code) || (t.recovery || []).includes(hashCode(code));
+    if (!ok) throw httpErr(400, 'tfa_wrong');
+  }
+  delete all[me.toLowerCase()];
+  await writeTfa(all);
+  res.json({ ok: true });
 }));
 
 module.exports = { authed, guard, open, account };

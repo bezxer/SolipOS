@@ -1,7 +1,8 @@
 'use strict';
 const Types = {};
-const LAUNCH = ['apps', 'containers', 'images', 'term', 'files'];
-const launchId = k => (k === 'term' ? 'term:host' : k);
+const NODE_LAUNCH = ['apps', 'containers', 'images', 'term', 'files'], GLOBAL_LAUNCH = ['storage', 'vpn', 'monitor'];
+const LAUNCH = [...NODE_LAUNCH, ...GLOBAL_LAUNCH];
+const launchId = k => (k === 'term' ? 'term:' + Node.tag('host') : k);
 const TOP = 20, DOCK_H = 88, EDGE = 20;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const EASE_SPRING = 'cubic-bezier(.32,1.25,.5,1)', EASE_GLIDE = 'cubic-bezier(.2,.8,.2,1)';
@@ -10,7 +11,7 @@ class Win {
   constructor(type, arg, id) {
     this.type = type; this.arg = arg; this.id = id; this.def = Types[type];
     this.timers = []; this.cleanups = []; this.min = false; this.max = false;
-    this.el = h(`<section class="os-t win" data-id="${esc(id)}" tabindex="-1"><div class="win-h"><div class="ttl">${icon(this.def.icon)}<span></span></div><div class="win-tools"></div>
+    this.el = h(`<section class="os-t win" data-id="${esc(id)}" tabindex="-1"><div class="win-h"><div class="ttl">${icon(this.def.icon)}<span></span><span class="ttl-node" hidden></span></div><div class="win-tools"></div>
       <div class="win-ctl"><button class="btn ghost ib" data-w="min">${icon('minus')}</button><button class="btn ghost ib" data-w="max">${icon('max')}</button><button class="btn ghost ib" data-w="close">${icon('x')}</button></div></div>
       <div class="win-b"></div><div class="rz"></div></section>`);
     this.body = $('.win-b', this.el); this.tools = $('.win-tools', this.el);
@@ -21,9 +22,15 @@ class Win {
     $('[data-w="close"]', this.el).onclick = () => WS.close(this);
     WS.dragify(this);
     this.title(typeof this.def.title === 'function' ? this.def.title(arg) : t(this.def.title));
+    this.markNode();
     safe(() => this.def.mount(this))();
   }
   title(s) { this.name = s; $('.ttl span', this.el).textContent = s; if (WS.ready) Dock.render(); }
+  markNode() {
+    const id = this.type === 'term' ? (this.arg.split('@')[1] || 'local') : this.node && /^ct:/.test(String(this.arg)) ? this.node : this.def.global ? 'local' : Node.cur;
+    const b = $('.ttl-node', this.el), name = id === 'local' ? '' : Node.name(id);
+    b.hidden = !name; b.textContent = name;
+  }
   tool(html) { const el = h(html); this.tools.append(el); return el; }
   poll(fn, ms) { this.timers.push(setInterval(() => { if (!document.hidden && !this.min) fn().catch(() => {}); }, ms)); }
   onClose(fn) { this.cleanups.push(fn); }
@@ -81,7 +88,8 @@ const WS = {
     const a = this.area(), [dw, dh] = w.def.size || [820, 560];
     const W = Math.min(dw, a.w), H = Math.min(dh, a.h);
     const n = this.wins.filter(x => !x.min).length - 1;
-    return { x: a.x + (a.w - W) / 2 + (n % 5) * 32 - 64, y: a.y + Math.max(0, (a.h - H) / 2 - 30) + (n % 5) * 32, w: W, h: H };
+    const x = a.x + (a.w - W) / 2 + (n % 5) * 32 - 64, y = a.y + Math.max(0, (a.h - H) / 2 - 30) + (n % 5) * 32;
+    return { x: Math.max(a.x, Math.min(x, a.x + a.w - W)), y: Math.max(a.y, Math.min(y, a.y + a.h - H)), w: W, h: H };
   },
   fit(g) {
     const a = this.area();
@@ -130,7 +138,7 @@ const WS = {
   dragify(w) {
     const head = $('.win-h', w.el), rz = $('.rz', w.el);
     head.addEventListener('pointerdown', e => {
-      if (isPhone() || e.button !== 0 || e.target.closest('button,input,select,a,.win-tools')) return;
+      if (isPhone() || e.button !== 0 || e.target.closest('button,input,select,textarea,a,label')) return;
       e.preventDefault();
       let sx = e.clientX, sy = e.clientY, moved = false;
       const mv = ev => {
@@ -189,11 +197,17 @@ const Dock = {
     const extra = WS.wins.filter(w => !ids.includes(w.id));
     const btn = (key, ic, tip, w, cls = '') => `<button class="dock-btn ${cls} ${w ? 'open' : ''} ${w && !w.min && WS.focus === w ? 'on' : ''} ${w && w.min ? 'minz' : ''}" data-k="${esc(key)}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${icon(ic, 'lg')}</button>`;
     const tray = (k, ic, tip, cls = '') => `<button class="dock-btn ${cls}" data-k="${k}" data-tip="${esc(tip)}" aria-label="${esc(tip)}">${icon(ic)}</button>`;
+    const launch = k => btn(k, k, t(k === 'term' ? 'terminal' : k), WS.wins.find(w => w.id === launchId(k)));
+    const exBtn = w => btn('#' + w.id, w.def.icon, w.name || w.id, w, 'x');
+    const nodeEx = extra.filter(w => !w.def.global), globEx = extra.filter(w => w.def.global);
+    const many = Node.list.length > 1;
     el.innerHTML = btn('@desk', 'home', t('w.home'), null, WS.wins.every(w => w.min) ? 'on' : '')
       + '<span class="dock-sep"></span>'
-      + LAUNCH.map(k => btn(k, k, t(k === 'term' ? 'terminal' : k), WS.wins.find(w => w.id === launchId(k)))).join('')
-      + (extra.length ? '<span class="dock-sep x"></span>' + extra.map(w => btn('#' + w.id, w.def.icon, w.name || w.id, w, 'x')).join('') : '')
+      + `<div class="dock-grp ${many ? 'node' : ''}">${many ? `<span class="dock-tag" translate="no"><i class="dot ok"></i>${esc(Node.name() || location.hostname)}</span>` : ''}${NODE_LAUNCH.map(launch).join('')}${nodeEx.length ? '<span class="dock-sep x"></span>' + nodeEx.map(exBtn).join('') : ''}</div>`
+      + '<span class="dock-sep"></span>'
+      + `<div class="dock-grp glob">${GLOBAL_LAUNCH.map(launch).join('')}${globEx.length ? '<span class="dock-sep x"></span>' + globEx.map(exBtn).join('') : ''}</div>`
       + '<span class="dock-sep"></span><div class="tray">'
+      + tray('@nodes', 'server', t('nd.title') + (Node.remote() ? ' · ' + Node.name() : ''), Node.remote() ? 'remote' : '')
       + tray('@search', 'search', t('search') + ' · Ctrl K')
       + tray('@palette', Palette.get() === 'dark' ? 'sun' : 'moon', t(Palette.get() === 'dark' ? 'palette.light' : 'palette.dark'))
       + tray('@settings', 'settings', t('settings'))
@@ -208,11 +222,13 @@ const Dock = {
     requestAnimationFrame(() => { const b = $(`#dock .dock-btn[data-k="${CSS.escape(key)}"]`); if (b) { b.classList.remove('bounce'); void b.offsetWidth; b.classList.add('bounce'); } });
   },
   tray(k, b) {
+    if (k === '@nodes') return WS.open('nodes');
     if (k === '@search') return Spot.open();
     if (k === '@palette') return togglePalette();
     if (k === '@settings') return WS.open('settings');
     if (k === '@logout') return logout();
     if (k === '@more') return menu(b, [
+      { label: t('nd.title'), icon: 'server', run: () => WS.open('nodes') },
       { label: t('search'), icon: 'search', run: () => Spot.open() },
       { label: t(Palette.get() === 'dark' ? 'palette.light' : 'palette.dark'), icon: Palette.get() === 'dark' ? 'sun' : 'moon', run: togglePalette },
       { label: t('settings'), icon: 'settings', run: () => WS.open('settings') },
@@ -226,7 +242,7 @@ const Dock = {
       if (k === '@desk') return WS.showDesk();
       if (k[0] === '@') return this.tray(k, b);
       const w = WS.wins.find(x => x.id === (k[0] === '#' ? k.slice(1) : launchId(k)));
-      if (w) WS.toggle(w); else WS.open(k, k === 'term' ? 'host' : null);
+      if (w) WS.toggle(w); else WS.open(k, k === 'term' ? Node.tag('host') : null);
     };
     let raf = 0;
     el.addEventListener('pointermove', e => {
@@ -236,7 +252,7 @@ const Dock = {
         if (b.closest('.tray')) return;
         const r = b.getBoundingClientRect(), d = Math.abs(e.clientX - (r.left + r.width / 2));
         const k = Math.max(0, 1 - d / 96);
-        b.style.transform = k ? `translateY(${-3 * k}px) scale(${1 + 0.14 * k * k})` : '';
+        b.style.transform = k ? `scale(${1 + (b.closest('.dock-grp') ? 0.06 : 0.1) * k * k})` : '';
       }));
     });
     el.addEventListener('pointerleave', () => { cancelAnimationFrame(raf); $$('.dock-btn', el).forEach(b => { b.style.transform = ''; }); });
@@ -259,7 +275,10 @@ const Spot = {
     const close = () => { el.style.transition = 'opacity 160ms'; el.style.opacity = '0'; setTimeout(() => el.remove(), 160); };
     const all = () => [
       ...Desk.tiles.filter(x => !Settings.app(x.name).hidden).map(x => ({ label: Settings.app(x.name).title || x.name, sub: x.sub, ico: tileIco(x), c: tileColor(x.name), run: () => (x.port ? window.open(appLink(x.port), '_blank', 'noopener') : Desk.menuFor(x, $('#dock'))) })),
-      ...LAUNCH.map(k => ({ label: t(k === 'term' ? 'terminal' : k), sub: t('section'), ico: icon(k), run: () => WS.open(k, k === 'term' ? 'host' : null) })),
+      ...LAUNCH.map(k => ({ label: t(k === 'term' ? 'terminal' : k), sub: t('section'), ico: icon(k), run: () => WS.open(k, k === 'term' ? Node.tag('host') : null) })),
+      { label: t('gpu.title'), sub: t('section'), ico: icon('gpu'), run: () => openMon('gpu', Node.cur) },
+      { label: t('nd.title'), sub: t('section'), ico: icon('server'), run: () => WS.open('nodes') },
+      ...Node.list.filter(n => n.id !== Node.cur && n.online).map(n => ({ label: n.name || location.hostname, sub: t('nd.use'), ico: icon('server'), run: () => Node.set(n.id) })),
       { label: t('install'), sub: t('install.sub'), ico: icon('plus'), run: () => installDialog() },
       { label: t('settings'), sub: t('s.wall') + ', ' + t('s.look').toLowerCase(), ico: icon('settings'), run: () => WS.open('settings') },
       { label: t('w.home'), sub: 'Alt+D', ico: icon('home'), run: () => WS.showDesk() },
@@ -287,14 +306,56 @@ const Spot = {
 
 const Seg = {
   set(seg, val) {
-    $$('button', seg).forEach(b => b.classList.toggle('on', b.dataset.v === val));
+    if (val != null) $$('button', seg).forEach(b => b.classList.toggle('on', b.dataset.v === val));
     const on = $('button.on', seg), ind = $('.ind', seg);
-    if (on && ind) { ind.style.left = on.offsetLeft + 'px'; ind.style.width = on.offsetWidth + 'px'; }
+    if (!on || !ind || !on.offsetWidth) return;
+    const first = !seg.classList.contains('placed');
+    if (first) ind.style.transition = 'none';
+    ind.style.left = on.offsetLeft + 'px'; ind.style.width = on.offsetWidth + 'px';
+    if (first) { seg.classList.add('placed'); ind.offsetWidth; ind.style.transition = ''; }
   },
   make(options, val, onChange) {
-    const el = h(`<div class="seg"><span class="ind"></span>${options.map(([v, label]) => `<button type="button" data-v="${v}">${esc(label)}</button>`).join('')}</div>`);
-    el.onclick = e => { const b = e.target.closest('button'); if (!b) return; Seg.set(el, b.dataset.v); onChange(b.dataset.v); };
-    requestAnimationFrame(() => Seg.set(el, val));
+    const el = h(`<div class="seg"><span class="ind"></span>${options.map(([v, label]) => `<button type="button" data-v="${v}" class="${v === val ? 'on' : ''}" aria-pressed="${v === val}">${esc(label)}</button>`).join('')}</div>`);
+    el.onclick = e => { const b = e.target.closest('button'); if (!b) return; Seg.set(el, b.dataset.v); $$('button', el).forEach(x => x.setAttribute('aria-pressed', x === b)); onChange(b.dataset.v); };
+    if (window.ResizeObserver) new ResizeObserver(() => Seg.set(el)).observe(el);
+    requestAnimationFrame(() => Seg.set(el));
     return el;
   },
 };
+
+const NODE_BOUND = ['ctedit', 'logs', 'edit', 'compose'];
+const SWITCH_EASE = 'cubic-bezier(.22,1,.36,1)';
+function switchOut(el, dir) {
+  if (reduced() || !el) return Promise.resolve();
+  el.getAnimations().forEach(a => a.cancel());
+  return el.animate([{ opacity: 1, transform: 'none', filter: 'blur(0)' }, { opacity: 0.15, transform: `translateX(${-dir * 18}px)`, filter: 'blur(3px)' }], { duration: 170, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished.catch(() => {});
+}
+function switchIn(el, dir, delay = 0) {
+  if (reduced() || !el) return;
+  el.getAnimations().forEach(a => a.cancel());
+  el.animate([{ opacity: 0.15, transform: `translateX(${dir * 26}px)`, filter: 'blur(3px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: 460, delay, easing: SWITCH_EASE, fill: 'backwards' });
+}
+const settle = (p, ms = 650) => Promise.race([Promise.resolve(p).catch(() => {}), sleep(ms)]);
+
+document.addEventListener('node', () => {
+  const dir = Node.dir || 1;
+  for (const w of [...WS.wins]) {
+    if (NODE_BOUND.includes(w.type) && !(w.type === 'edit' && /^(st|ct):/.test(String(w.arg)))) { WS.close(w); continue; }
+    w.markNode();
+    if (w.type === 'term' || w.def.global) continue;
+    const badge = $('.ttl-node', w.el);
+    if (badge && !badge.hidden && !reduced()) badge.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.34,1.32,.64,1)' });
+    if (w.min) { (w.onNode || w.refresh || (async () => {}))().catch(() => {}); continue; }
+    const out = switchOut(w.body, dir);
+    const job = (w.onNode || w.refresh || (async () => {}))();
+    Promise.all([out, settle(job)]).then(() => switchIn(w.body, dir));
+  }
+  Dock.render();
+  const grp = $('#dock .dock-grp.node');
+  if (grp && !reduced()) {
+    grp.animate([{ transform: 'scale(.96)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.34,1.32,.64,1)' });
+    const tag = $('.dock-tag', grp);
+    if (tag) tag.animate([{ opacity: 0, transform: `translate(${dir * 12}px, 4px)` }, { opacity: 1, transform: 'none' }], { duration: 420, easing: SWITCH_EASE });
+  }
+});
+document.addEventListener('nodes', () => WS.wins.forEach(w => w.markNode()));

@@ -4,7 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const express = require('express');
-const { FILES_ROOT, docker } = require('./config');
+const { FILES_ROOT } = require('./config');
+const { docker } = require('./nodes');
 const { wrap } = require('./util');
 
 function readCpu() {
@@ -45,11 +46,16 @@ async function diskInfo() {
   } catch { return null; }
 }
 
+let dockerLast = null;
 async function dockerInfo() {
-  try {
-    const i = await docker.info();
-    return { version: i.ServerVersion, containers: i.Containers, running: i.ContainersRunning, images: i.Images };
-  } catch (e) { return { error: e.message }; }
+  const call = docker.info().then(i => (dockerLast = { version: i.ServerVersion, containers: i.Containers, running: i.ContainersRunning, images: i.Images, at: Date.now() }),
+    e => ({ error: /ENOENT|ECONNREFUSED|EACCES|ENOTSOCK|docker_missing/i.test(`${e.code || ''} ${e.message || ''}`) ? 'docker_missing' : 'docker_error', detail: e.message }));
+  const slow = new Promise(r => setTimeout(() => r(null), 3000).unref());
+  const r = await Promise.race([call, slow]);
+  if (r && !r.error) return r;
+  if (r && r.error === 'docker_missing') return r;
+  if (dockerLast) return { ...dockerLast, stale: true };
+  return r || { slow: true };
 }
 
 async function hostname() {

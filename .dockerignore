@@ -3,3 +3,6 @@ npm-debug.log
 .git
 data
 apps
+agent-dist
+agent/go.local.mod
+agent/go.local.sum

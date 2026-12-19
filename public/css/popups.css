@@ -1,4 +1,4 @@
-.scrim{position:fixed;inset:0;background:var(--scrim);display:grid;place-items:center;z-index:50;padding:var(--sp-4);animation:fade var(--mo-fast) var(--mo-out)}
+.scrim{position:fixed;inset:0;background:var(--scrim);display:grid;grid-template-columns:minmax(0,1fr);place-items:center;z-index:50;padding:var(--sp-4);animation:fade var(--mo-fast) var(--mo-out)}
 @keyframes fade{from{opacity:0}}
 .dlg{width:min(600px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;background:var(--elev);border:1px solid var(--border-s);border-radius:var(--rad-xl);box-shadow:var(--shadow-pop);animation:pop var(--mo-slow) var(--spring)}
 .dlg.wide{width:min(860px,100%)}.dlg.narrow{width:min(420px,100%)}

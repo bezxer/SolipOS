@@ -1,7 +1,8 @@
 'use strict';
 const os = require('os');
 const path = require('path');
-const { docker } = require('./config');
+const nodes = require('./nodes');
+const { docker } = nodes;
 const { httpErr } = require('./util');
 
 const withTag = img => {
@@ -9,7 +10,7 @@ const withTag = img => {
   return last.includes(':') || img.includes('@') ? img : img + ':latest';
 };
 const imageRef = img => (img && !img.startsWith('sha256:') ? withTag(img) : null);
-const isSelf = id => !!os.hostname() && id.startsWith(os.hostname());
+const isSelf = id => nodes.isLocal(nodes.current()) && !!os.hostname() && id.startsWith(os.hostname());
 const tcpPorts = c => c.Ports.filter(p => p.PublicPort && p.Type === 'tcp').map(p => p.PublicPort);
 
 function pullImage(img) {
@@ -42,7 +43,10 @@ async function containerLogs(id, opts = {}) {
   return info.Config.Tty ? buf.toString('utf8') : demux(buf);
 }
 
-const containerAct = (id, act) => docker.getContainer(id)[act]().catch(e => { if (e.statusCode !== 304) throw e; });
+const containerAct = async (id, act) => {
+  if (act === 'start' || act === 'restart' || act === 'unpause') await require('./gpu').wakeContainer(id).catch(() => {});
+  return docker.getContainer(id)[act]().catch(e => { if (e.statusCode !== 304) throw e; });
+};
 
 const listByLabel = (...labels) => docker.listContainers({ all: true, filters: { label: labels } });
 

@@ -1,9 +1,10 @@
 'use strict';
 const express = require('express');
-const { docker } = require('./config');
+const nodes = require('./nodes');
+const { docker } = nodes;
 const { httpErr, wrap } = require('./util');
-const { runJob, jlog } = require('./jobs');
-const { withTag, isSelf, pullImage, containerLogs, containerAct, listByLabel, calcStats, buildSpec } = require('./docker');
+const { runJob, jlog, appLock } = require('./jobs');
+const { withTag, isSelf, pullImage, containerLogs, containerAct, listByLabel, calcStats } = require('./docker');
 const { Updates, updateMany } = require('./updates');
 
 const ACTIONS = ['start', 'stop', 'restart', 'pause', 'unpause', 'kill'];
@@ -40,16 +41,6 @@ router.get('/containers', wrap(async (req, res) => {
   res.json(list);
 }));
 
-router.post('/containers', wrap(async (req, res) => {
-  const body = req.body || {};
-  if (!body.image) throw httpErr(400, 'image_required');
-  const img = withTag(body.image.trim());
-  try { await docker.getImage(img).inspect(); } catch { await pullImage(img); }
-  const c = await docker.createContainer(buildSpec({ ...body, image: img }));
-  await c.start();
-  res.json({ id: c.id });
-}));
-
 router.get('/stats', wrap(async (req, res) => {
   const out = {};
   await Promise.all((await docker.listContainers()).map(async c => {
@@ -57,6 +48,8 @@ router.get('/stats', wrap(async (req, res) => {
   }));
   res.json(out);
 }));
+
+router.get('/updates/history', wrap(async (req, res) => res.json(await require('./safeupdate').history())));
 
 router.get('/updates', (req, res) => res.json({ checking: Updates.checking, last: Updates.last }));
 
@@ -93,7 +86,7 @@ router.get('/containers/:id/logs', wrap(async (req, res) => {
 
 router.post('/stacks/:p/update', wrap(async (req, res) => {
   const ids = (await stackContainers(req.params.p)).filter(c => !isSelf(c.Id)).map(c => c.Id);
-  res.json({ job: runJob('update ' + req.params.p, j => updateMany(j, ids)).id });
+  res.json({ job: runJob('update ' + req.params.p, j => updateMany(j, ids), { lock: appLock(nodes.current().id, req.params.p) }).id });
 }));
 
 router.post('/stacks/:p/:action(start|stop|restart)', wrap(async (req, res) => {
@@ -101,7 +94,7 @@ router.post('/stacks/:p/:action(start|stop|restart)', wrap(async (req, res) => {
   const cs = await stackContainers(req.params.p);
   res.json({ job: runJob(`${act} ${req.params.p}`, async j => {
     for (const c of cs) { jlog(j, `${act} ${c.Names[0]}\n`); await containerAct(c.Id, act); }
-  }).id });
+  }, { lock: appLock(nodes.current().id, req.params.p) }).id });
 }));
 
 router.get('/stacks/:p/logs', wrap(async (req, res) => {

@@ -37,7 +37,7 @@ const Login = {
   },
   err(msg, kind = 'err') {
     const e = $('#loginErr'); e.textContent = msg; e.className = 'lk-err ' + kind;
-    if (kind === 'err') { const c = $('.lk-card'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
+    if (msg && kind === 'err') { const c = $('.lk-card'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
   },
   lock(sec) {
     const btn = $('#loginBtn'); clearInterval(this.wait);
@@ -50,6 +50,7 @@ const Login = {
     const eyeIcon = () => { const shown = pw.type === 'text'; eye.innerHTML = icon(shown ? 'eyeOff' : 'eye'); eye.title = t(shown ? 'login.hide' : 'login.show'); eye.setAttribute('aria-label', eye.title); };
     eyeIcon();
     eye.onclick = () => { pw.type = pw.type === 'password' ? 'text' : 'password'; eyeIcon(); pw.focus(); };
+    $('#tfaBack').onclick = () => { this.mode('login'); pw.value = ''; pw.focus(); };
     const caps = e => { if (e.getModifierState) $('#caps').hidden = !e.getModifierState('CapsLock'); };
     pw.addEventListener('keydown', caps); pw.addEventListener('keyup', caps);
     pw.addEventListener('input', () => {
@@ -68,14 +69,22 @@ const Login = {
       if (this.m === 'setup' && password !== $('#pw2').value) { $('#pw2').focus(); return this.err(t('e.pw_mismatch')); }
       const btn = $('#loginBtn'); btn.disabled = true; btn.classList.add('busy'); this.err('');
       try {
-        const r = await fetch(this.m === 'setup' ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: user, password, remember }) });
+        const two = this.m === '2fa';
+        if (two && !$('#tfa').value.trim()) { $('#tfa').focus(); return this.err(t('tfa.need')); }
+        const r = await fetch(two ? '/api/login/2fa' : this.m === 'setup' ? '/api/setup' : '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(two ? { ticket: this.ticket, code: $('#tfa').value } : { username: user, password, remember }) });
         const d = await r.json().catch(() => ({}));
+        if (two && !r.ok) {
+          if (d.error === 'tfa_expired') { this.mode('login'); pw.value = ''; pw.focus(); return this.err(t('e.tfa_expired'), 'warn'); }
+          $('#tfa').select(); return this.err(t('e.tfa_wrong') + (d.left > 0 && d.left < 3 ? ' · ' + t('login.left', { n: d.left }) : ''));
+        }
+        if (d.need2fa) { this.ticket = d.ticket; this.mode('2fa'); $('#tfa').value = ''; setTimeout(() => $('#tfa').focus(), 50); return; }
+        if (two && d.recoveryLeft != null && d.recoveryLeft < 3) setTimeout(() => toast(t('tfa.fewcodes', { n: d.recoveryLeft }), 'err'), 1500);
         if (r.status === 429) return this.lock(d.wait || 30);
         if (r.status === 409) { this.mode(d.error === 'need_setup' ? 'setup' : 'login'); return this.err(t(d.error === 'need_setup' ? 'setup.title' : 'e.already_setup'), 'warn'); }
         if (this.m === 'setup' && !r.ok) return this.err(errText(new Error(d.error)));
         if (!r.ok) { pw.select(); return this.err(t('e.wrong_login') + (d.left > 0 && d.left < 3 ? ' · ' + t('login.left', { n: d.left }) : '')); }
-        store.set('user', remember ? user : '');
-        pw.value = ''; $('#pw2').value = ''; pw.type = 'password'; eyeIcon(); WS.user = d.user;
+        store.set('user', remember || two ? user : '');
+        pw.value = ''; $('#pw2').value = ''; $('#tfa').value = ''; if (two) this.mode('login'); pw.type = 'password'; eyeIcon(); WS.user = d.user;
         const el = $('#login'); el.classList.add('out'); clearInterval(this.timer); document.body.classList.remove('locked');
         setTimeout(() => { el.hidden = true; el.classList.remove('out'); }, reduced() ? 0 : 420);
         boot();
@@ -92,7 +101,7 @@ function initChrome() {
   let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => WS.reflow(), 120); });
   document.addEventListener('keydown', e => {
     const typing = e.target instanceof Element && e.target.closest('input,textarea,.xterm');
-    if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); const k = LAUNCH[+e.key - 1]; const w = WS.wins.find(x => x.id === launchId(k)); w ? WS.toggle(w) : WS.open(k, k === 'term' ? 'host' : null); }
+    if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); const k = LAUNCH[+e.key - 1]; const w = WS.wins.find(x => x.id === launchId(k)); w ? WS.toggle(w) : WS.open(k, k === 'term' ? Node.tag('host') : null); }
     if (e.altKey && e.code === 'KeyD') { e.preventDefault(); WS.showDesk(); }
     if (((e.ctrlKey || e.metaKey) && e.code === 'KeyK') || (e.key === '/' && !typing)) { e.preventDefault(); Spot.open(); }
   });
@@ -100,10 +109,11 @@ function initChrome() {
 
 let booted = false;
 async function boot() {
-  try { await api('/api/system'); } catch (e) { return; }
+  try { await api('/api/me', { headers: { 'X-Node': 'local' } }); } catch (e) { return; }
   if (booted) return;
   api('/api/me').then(m => { WS.user = m.user; Dock.render(); }).catch(() => {});
   await Settings.load();
+  await Node.load().catch(() => {});
   booted = true;
   Desk.mount();
   WS.restoreAll();

@@ -1,7 +1,8 @@
 .desk{position:fixed;left:20px;right:20px;top:20px;bottom:88px;display:flex;flex-direction:column;gap:var(--gutter);overflow:auto;padding:2px}
 .desk>*{width:100%;max-width:1320px;margin-inline:auto;flex-shrink:0}
 .desk>:first-child{margin-top:auto}.desk>:last-child{margin-bottom:auto}
-.wbar{display:grid;grid-template-columns:minmax(200px,1.25fr) repeat(4,minmax(0,1fr));gap:var(--gutter)}
+.wbar{display:grid;grid-template-columns:minmax(200px,1.25fr) repeat(var(--n,4),minmax(0,1fr));gap:var(--gutter)}
+.wcard[data-open]{cursor:pointer;transition:border-color var(--mo-fast) var(--mo-out),transform var(--mo-fast) var(--mo-out)}.wcard[data-open]:hover{border-color:var(--acc-line)}.wcard[data-open]:active{transform:scale(.985)}
 .wstats{display:contents}
 .wcard{padding:var(--sp-4);border-radius:var(--rad-xl);display:flex;flex-direction:column;justify-content:space-between;gap:6px;min-width:0;min-height:112px}
 .wcard .lb{display:flex;justify-content:space-between;gap:var(--sp-2);font-size:var(--fs-12);color:var(--text2)}
@@ -32,7 +33,8 @@
 .dtile:active .dico{transform:scale(.94);transition-duration:var(--mo-fast)}
 .dico img{width:100%;height:100%;object-fit:cover;border-radius:inherit}
 .dico:has(img){background:transparent;border-color:transparent;box-shadow:0 8px 20px -10px rgba(0,0,0,.5)}
-.dico .dot{position:absolute;right:-3px;top:-3px;width:12px;height:12px;border:2px solid var(--glass)}
+.dico .dot{position:absolute;right:-3px;top:-3px;width:12px;height:12px;border:2px solid var(--glass);transition:opacity var(--mo-fast) var(--glide)}
+.dtile:hover .dico .dot,.dtile:focus-visible .dico .dot{opacity:0}
 .dico .dot.ok{box-shadow:0 0 0 0 color-mix(in srgb,var(--ok) 50%,transparent)}
 .dico .dot:not(.ok):not(.err):not(.warn){display:none}
 .dico .upd{position:absolute;left:-4px;bottom:-4px;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;background:var(--inf);color:var(--onaccent);border:2px solid var(--glass);animation:pop var(--mo-mid) var(--spring)}
@@ -44,14 +46,14 @@
 .chip.upd-all:hover{background:color-mix(in srgb,var(--inf) 28%,transparent)}
 .dtile .nm{font-size:var(--fs-12);font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dtile .sub{max-width:100%}
-.dtile .more-t{position:absolute;top:6px;right:6px;opacity:0;transform:scale(.8);transition:opacity var(--mo-fast) var(--glide),transform var(--mo-mid) var(--spring)}
+.dtile .more-t{position:absolute;top:2px;right:2px;width:26px;height:26px;opacity:0;transform:scale(.8);transition:opacity var(--mo-fast) var(--glide),transform var(--mo-mid) var(--spring)}
 .dtile:hover .more-t,.dtile:focus-visible .more-t{opacity:1;transform:none}
 .dtile.add .dico{--c:var(--text3);background:transparent;border:1px dashed var(--border-s);box-shadow:none}
 .dtile.add .nm{color:var(--text2);font-weight:500}
 .dtile.off .dico{--c:var(--text4);box-shadow:inset 0 1px 0 var(--lg-hi,transparent)}
 .dtile.off .dico img{opacity:.45;filter:saturate(.2)}
 .dtile.off .nm{color:var(--text2)}
-.dtile.off .sub{color:var(--ink-err)}
+.dtile.off .sub{color:var(--text3)}
 .sum{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px 14px;font-size:var(--fs-12);font-weight:400;color:var(--text2)}
 .sum .si{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .sum .dot{width:6px;height:6px}
@@ -72,7 +74,7 @@
 .ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:var(--fs-13);font-weight:600;font-variant-numeric:tabular-nums}
 
 .dock{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);height:58px;max-width:calc(100vw - 32px);padding:0 8px;border-radius:24px;background:var(--glass);border:1px solid var(--glass-line);display:flex;align-items:center;gap:6px;z-index:30;transition:box-shadow var(--mo-mid)}
-.dock-btn{position:relative;flex-shrink:0;width:var(--ctl-md);height:var(--ctl-md);border:0;border-radius:var(--rad-md);background:transparent;color:var(--text2);display:grid;place-items:center;cursor:pointer;transform-origin:50% 100%;transition:transform 160ms var(--glide),background var(--mo-fast) var(--mo-out),color var(--mo-fast) var(--mo-out);will-change:transform}
+.dock-btn{position:relative;flex-shrink:0;width:var(--ctl-md);height:var(--ctl-md);border:0;border-radius:var(--rad-md);background:transparent;color:var(--text2);display:grid;place-items:center;cursor:pointer;transform-origin:50% 50%;transition:transform 160ms var(--glide),background var(--mo-fast) var(--mo-out),color var(--mo-fast) var(--mo-out);will-change:transform}
 .dock-btn:hover{background:var(--hover);color:var(--text)}
 .dock-btn:active{transition-duration:80ms}
 .dock-btn.on{background:var(--acc-soft);color:var(--accent)}
@@ -130,3 +132,17 @@ body.dragging .win-b{pointer-events:none}
 .win-ctl .btn{border-radius:var(--rad-pill)}
 .win-ctl [data-w="close"]:hover{background:color-mix(in srgb,var(--err) 22%,transparent);color:var(--ink-err)}
 .win-b{flex:1;min-height:0;margin-top:var(--sp-3);position:relative;overflow:auto;container-type:inline-size;display:flex;flex-direction:column}
+.dk-off{grid-column:1/-1;display:flex;flex-direction:column;gap:var(--sp-2)}
+.dk-off .lb{font-size:var(--fs-16);font-weight:600;color:var(--text)}
+.dk-off-a{display:flex;gap:var(--sp-2);margin-top:var(--sp-2);flex-wrap:wrap}
+.gpu-c{gap:var(--sp-1)}
+.gpu-c .gx{display:flex;flex-direction:column;gap:4px}
+.gpu-c .gx-r{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-2);font-size:var(--fs-12);color:var(--text3);white-space:nowrap}
+.gpu-c .gx-r b{color:var(--text);font-weight:600;font-size:var(--fs-13);font-variant-numeric:tabular-nums}
+.gpu-c .meter{height:4px}
+.wcard[data-open]:focus-visible{outline:2px solid var(--acc-focus);outline-offset:2px}
+.dico .ltr{transition:opacity var(--mo-mid) var(--glide)}
+.dico .fav{position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px 0 0 -17px;object-fit:contain;border-radius:var(--rad-sm);opacity:0;transition:opacity var(--mo-mid) var(--glide)}
+.dico.fav-on .fav{opacity:1}.dico.fav-on .ltr{opacity:0}
+.dico.fav-on{background-color:var(--surface);border-color:var(--border-s)}
+.dtile.off .dico .fav{opacity:.45;filter:saturate(.2)}

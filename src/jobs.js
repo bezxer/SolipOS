@@ -11,13 +11,18 @@ function jlog(j, s) {
   if (j.log.length > 400000) j.log = j.log.slice(-300000);
 }
 
-function runJob(title, fn) {
+const locks = new Map();
+function runJob(title, fn, { lock } = {}) {
+  const keys = [].concat(lock || []).filter(Boolean);
+  for (const k of keys) if (locks.has(k)) throw Object.assign(new Error('app_busy'), { status: 409, busy: locks.get(k) });
   const j = { id: crypto.randomBytes(6).toString('hex'), title, status: 'running', log: '', started: Date.now() };
+  for (const k of keys) locks.set(k, title);
+  const free = () => { for (const k of keys) if (locks.get(k) === title) locks.delete(k); };
   jobs.set(j.id, j);
   setTimeout(() => jobs.delete(j.id), 3600e3).unref();
   Promise.resolve().then(() => fn(j)).then(
-    () => { j.status = 'done'; jlog(j, '\nOK\n'); },
-    e => { j.status = 'error'; j.error = e.message; jlog(j, '\n' + e.message + '\n'); });
+    () => { free(); j.status = 'done'; jlog(j, '\nOK\n'); },
+    e => { free(); j.status = 'error'; j.error = e.message; jlog(j, '\n' + e.message + '\n'); });
   return j;
 }
 
@@ -40,4 +45,6 @@ router.get('/jobs/:id', (req, res) => {
   j ? res.json(j) : res.status(404).json({ error: 'not found' });
 });
 
-module.exports = { runJob, jlog, sh, router };
+const appLock = (nodeId, name) => `app:${nodeId || 'local'}:${name}`;
+const locked = k => locks.has(k);
+module.exports = { runJob, jlog, sh, router, appLock, locked };

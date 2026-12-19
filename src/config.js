@@ -1,7 +1,6 @@
 'use strict';
 const path = require('path');
 const fs = require('fs');
-const Docker = require('dockerode');
 
 const ROOT = path.join(__dirname, '..');
 const env = process.env;
@@ -22,7 +21,5 @@ const config = {
 config.ASSET_DIR = path.join(config.DATA_DIR, 'assets');
 
 for (const d of [config.APPS_DIR, config.ASSET_DIR]) fs.mkdirSync(d, { recursive: true });
-
-config.docker = new Docker({ socketPath: env.DOCKER_SOCKET || '/var/run/docker.sock' });
 
 module.exports = config;
