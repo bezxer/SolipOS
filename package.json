@@ -1,6 +1,6 @@
 {
   "name": "solipos",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "SolipOS: home-server desk for Docker, apps, terminal and files",
   "main": "server.js",
   "scripts": {
